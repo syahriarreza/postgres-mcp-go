@@ -44,6 +44,17 @@ CREATE TABLE order_items (
 COMMENT ON TABLE order_items IS 'Line items of an order, with the price paid at purchase time.';
 CREATE INDEX order_items_product_id_idx ON order_items (product_id);
 
+CREATE VIEW order_totals AS
+SELECT o.id AS order_id,
+       o.customer_id,
+       o.status,
+       o.placed_at,
+       sum(oi.quantity * oi.unit_price)::numeric(12,2) AS total
+FROM orders o
+JOIN order_items oi ON oi.order_id = o.id
+GROUP BY o.id;
+COMMENT ON VIEW order_totals IS 'Order value computed from its line items.';
+
 -- A schema holding sensitive data that must stay hidden from AI clients unless
 -- it is explicitly allowed through PGMCP_ALLOWED_SCHEMAS.
 CREATE SCHEMA internal;
