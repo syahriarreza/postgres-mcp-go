@@ -1,0 +1,25 @@
+# Local demo database for development and integration tests.
+#   docker compose up -d --wait   # start and wait until healthy
+#   docker compose down           # stop; the next start re-seeds from scratch
+#
+# The credentials below are throwaway values for a local container that only
+# contains generated demo data. Never reuse them for a real database.
+services:
+  postgres:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: pgmcp
+      POSTGRES_PASSWORD: pgmcp
+      POSTGRES_DB: pgmcp_demo
+    ports:
+      - "127.0.0.1:${PGMCP_DEMO_PORT:-55432}:5432"
+    volumes:
+      - ./demo/initdb:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      # Uses TCP so it only passes once the init scripts have finished and the
+      # server has restarted for real connections.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U pgmcp -d pgmcp_demo"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+      start_period: 5s
