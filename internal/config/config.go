@@ -21,13 +21,28 @@ const (
 	EnvAllowedSchemas   = "PGMCP_ALLOWED_SCHEMAS"
 	EnvMaxRows          = "PGMCP_MAX_ROWS"
 	EnvStatementTimeout = "PGMCP_STATEMENT_TIMEOUT"
+	EnvTransport        = "PGMCP_TRANSPORT"
+	EnvHTTPAddr         = "PGMCP_HTTP_ADDR"
+	EnvAuthToken        = "PGMCP_AUTH_TOKEN"
+	EnvInsecureNoAuth   = "PGMCP_INSECURE_NO_AUTH"
+)
+
+// Transports the server can speak.
+const (
+	TransportStdio = "stdio"
+	TransportHTTP  = "http"
 )
 
 // Defaults applied when the corresponding variable is unset or empty.
 const (
 	DefaultMaxRows          = 100
 	DefaultStatementTimeout = 5 * time.Second
+	DefaultTransport        = TransportStdio
+	DefaultHTTPAddr         = "127.0.0.1:8080"
 )
+
+// MinAuthTokenLength is the shortest bearer token accepted in HTTP mode.
+const MinAuthTokenLength = 16
 
 // DefaultAllowedSchemas is used when PGMCP_ALLOWED_SCHEMAS is unset or empty.
 var DefaultAllowedSchemas = []string{"public"}
@@ -47,6 +62,20 @@ type Config struct {
 
 	// StatementTimeout bounds how long a single query may run on the server.
 	StatementTimeout time.Duration
+
+	// Transport is TransportStdio or TransportHTTP.
+	Transport string
+
+	// HTTPAddr is the listen address in HTTP mode, e.g. "0.0.0.0:8080".
+	HTTPAddr string
+
+	// AuthToken is the bearer token HTTP clients must present. It is
+	// required in HTTP mode unless InsecureNoAuth is set.
+	AuthToken string
+
+	// InsecureNoAuth disables authentication in HTTP mode. It is meant for
+	// local development only and has no effect when AuthToken is set.
+	InsecureNoAuth bool
 }
 
 // Load reads the configuration from the process environment.
@@ -77,6 +106,8 @@ func FromLookup(lookup func(string) (string, bool)) (Config, error) {
 	if cfg.StatementTimeout, err = parseTimeout(get(lookup, EnvStatementTimeout)); err != nil {
 		errs = append(errs, fmt.Errorf("%s: %w", EnvStatementTimeout, err))
 	}
+
+	errs = append(errs, parseTransport(lookup, &cfg)...)
 
 	if err := errors.Join(errs...); err != nil {
 		return Config{}, fmt.Errorf("invalid configuration: %w", err)
@@ -129,4 +160,48 @@ func parseTimeout(raw string) (time.Duration, error) {
 		return 0, fmt.Errorf("must be a duration of at least 1ms such as 5s or 1500ms, got %q", raw)
 	}
 	return d, nil
+}
+
+// parseTransport fills the transport settings. HTTP mode without a token is
+// rejected unless authentication was explicitly disabled, so a server is
+// never exposed on the network unauthenticated by accident.
+func parseTransport(lookup func(string) (string, bool), cfg *Config) []error {
+	var errs []error
+
+	cfg.Transport = strings.ToLower(get(lookup, EnvTransport))
+	switch cfg.Transport {
+	case "":
+		cfg.Transport = DefaultTransport
+	case TransportStdio, TransportHTTP:
+	default:
+		errs = append(errs, fmt.Errorf("%s: must be %q or %q, got %q", EnvTransport, TransportStdio, TransportHTTP, cfg.Transport))
+	}
+
+	cfg.HTTPAddr = get(lookup, EnvHTTPAddr)
+	if cfg.HTTPAddr == "" {
+		cfg.HTTPAddr = DefaultHTTPAddr
+	}
+
+	// The token itself is never included in error messages.
+	cfg.AuthToken = get(lookup, EnvAuthToken)
+	if raw := get(lookup, EnvInsecureNoAuth); raw != "" {
+		v, err := strconv.ParseBool(raw)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: must be true or false, got %q", EnvInsecureNoAuth, raw))
+		}
+		cfg.InsecureNoAuth = v
+	}
+
+	if cfg.Transport != TransportHTTP {
+		return errs
+	}
+	switch {
+	case cfg.AuthToken != "" && len(cfg.AuthToken) < MinAuthTokenLength:
+		errs = append(errs, fmt.Errorf("%s must be at least %d characters; generate one with `openssl rand -hex 32`",
+			EnvAuthToken, MinAuthTokenLength))
+	case cfg.AuthToken == "" && !cfg.InsecureNoAuth:
+		errs = append(errs, fmt.Errorf("%s is required when %s=http; set %s=true only for local development",
+			EnvAuthToken, EnvTransport, EnvInsecureNoAuth))
+	}
+	return errs
 }

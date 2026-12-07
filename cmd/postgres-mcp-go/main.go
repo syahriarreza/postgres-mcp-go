@@ -1,9 +1,10 @@
 // Command postgres-mcp-go is a read-only Model Context Protocol server that
 // lets AI assistants explore and query a PostgreSQL database safely.
 //
-// It speaks MCP over stdio, which is how Claude Desktop, Claude Code and most
-// other MCP clients launch local servers. Configuration is read from the
-// environment; see .env.example.
+// By default it speaks MCP over stdio, which is how Claude Desktop, Claude Code
+// and most other MCP clients launch local servers. With PGMCP_TRANSPORT=http it
+// serves the streamable HTTP transport at /mcp behind a bearer token instead.
+// Configuration is read from the environment; see .env.example.
 package main
 
 import (
@@ -11,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"os"
 	"os/signal"
 	"syscall"
@@ -19,6 +21,7 @@ import (
 
 	"github.com/syahriarreza/postgres-mcp-go/internal/config"
 	"github.com/syahriarreza/postgres-mcp-go/internal/database"
+	"github.com/syahriarreza/postgres-mcp-go/internal/httpserver"
 	"github.com/syahriarreza/postgres-mcp-go/internal/query"
 	"github.com/syahriarreza/postgres-mcp-go/internal/schema"
 	"github.com/syahriarreza/postgres-mcp-go/internal/server"
@@ -60,11 +63,38 @@ func run(ctx context.Context, logger *slog.Logger) error {
 		Version:   version,
 	})
 
-	logger.Info("serving MCP over stdio", "version", version, "allowed_schemas", cfg.AllowedSchemas,
+	// Never log the token or the DSN.
+	logger = logger.With("version", version, "transport", cfg.Transport)
+	logger.Info("starting", "allowed_schemas", cfg.AllowedSchemas,
 		"max_rows", cfg.MaxRows, "statement_timeout", cfg.StatementTimeout.String())
+
+	if cfg.Transport == config.TransportHTTP {
+		return serveHTTP(ctx, cfg, srv, logger)
+	}
 	err = srv.Run(ctx, &mcp.StdioTransport{})
 	if errors.Is(err, context.Canceled) {
 		return nil // interrupted by a signal: a normal shutdown
 	}
 	return err
+}
+
+func serveHTTP(ctx context.Context, cfg config.Config, srv *mcp.Server, logger *slog.Logger) error {
+	h, err := httpserver.Handler(srv, httpserver.Options{
+		Token:    cfg.AuthToken,
+		Insecure: cfg.InsecureNoAuth,
+		Logger:   logger,
+	})
+	if err != nil {
+		return err
+	}
+	ln, err := net.Listen("tcp", cfg.HTTPAddr)
+	if err != nil {
+		return err
+	}
+	if cfg.AuthToken == "" {
+		logger.Warn("authentication is DISABLED (" + config.EnvInsecureNoAuth + "); never expose this server beyond your machine")
+	}
+	logger.Info("serving MCP over streamable HTTP", "addr", ln.Addr().String(),
+		"mcp_path", httpserver.MCPPath, "health_path", httpserver.HealthPath, "auth", cfg.AuthToken != "")
+	return httpserver.Serve(ctx, ln, h, logger)
 }

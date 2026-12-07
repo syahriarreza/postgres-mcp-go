@@ -1,6 +1,7 @@
 package config
 
 import (
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -131,6 +132,88 @@ func TestQueryLimits(t *testing.T) {
 			if cfg.MaxRows != tt.wantRows || cfg.StatementTimeout != tt.wantTimeout {
 				t.Errorf("MaxRows=%d StatementTimeout=%s, want %d %s",
 					cfg.MaxRows, cfg.StatementTimeout, tt.wantRows, tt.wantTimeout)
+			}
+		})
+	}
+}
+
+func TestTransport(t *testing.T) {
+	const (
+		dsn   = "postgres://x"
+		token = "0123456789abcdef0123"
+	)
+	tests := []struct {
+		name      string
+		env       map[string]string
+		want      Config
+		wantErr   string
+		forbidErr string
+	}{
+		{
+			name: "stdio by default",
+			env:  map[string]string{EnvDatabaseURL: dsn},
+			want: Config{Transport: TransportStdio, HTTPAddr: DefaultHTTPAddr},
+		},
+		{
+			name: "stdio ignores missing token",
+			env:  map[string]string{EnvDatabaseURL: dsn, EnvTransport: "stdio"},
+			want: Config{Transport: TransportStdio, HTTPAddr: DefaultHTTPAddr},
+		},
+		{
+			name: "http with token",
+			env:  map[string]string{EnvDatabaseURL: dsn, EnvTransport: "HTTP", EnvHTTPAddr: "0.0.0.0:9000", EnvAuthToken: token},
+			want: Config{Transport: TransportHTTP, HTTPAddr: "0.0.0.0:9000", AuthToken: token},
+		},
+		{
+			name:    "http without token refuses to start",
+			env:     map[string]string{EnvDatabaseURL: dsn, EnvTransport: "http"},
+			wantErr: EnvAuthToken + " is required",
+		},
+		{
+			name:    "http with insecure set to false still needs a token",
+			env:     map[string]string{EnvDatabaseURL: dsn, EnvTransport: "http", EnvInsecureNoAuth: "false"},
+			wantErr: EnvAuthToken + " is required",
+		},
+		{
+			name: "http without token when explicitly insecure",
+			env:  map[string]string{EnvDatabaseURL: dsn, EnvTransport: "http", EnvInsecureNoAuth: "true"},
+			want: Config{Transport: TransportHTTP, HTTPAddr: DefaultHTTPAddr, InsecureNoAuth: true},
+		},
+		{
+			name:      "short token",
+			env:       map[string]string{EnvDatabaseURL: dsn, EnvTransport: "http", EnvAuthToken: "secret-12345"},
+			wantErr:   "at least 16 characters",
+			forbidErr: "secret-12345",
+		},
+		{
+			name:    "unknown transport",
+			env:     map[string]string{EnvDatabaseURL: dsn, EnvTransport: "grpc"},
+			wantErr: EnvTransport,
+		},
+		{
+			name:    "invalid insecure flag",
+			env:     map[string]string{EnvDatabaseURL: dsn, EnvInsecureNoAuth: "yes please"},
+			wantErr: EnvInsecureNoAuth,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg, err := FromLookup(lookupFrom(tt.env))
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("error = %v, want it to contain %q", err, tt.wantErr)
+				}
+				if tt.forbidErr != "" && strings.Contains(err.Error(), tt.forbidErr) {
+					t.Errorf("error leaks %q: %v", tt.forbidErr, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			got := Config{Transport: cfg.Transport, HTTPAddr: cfg.HTTPAddr, AuthToken: cfg.AuthToken, InsecureNoAuth: cfg.InsecureNoAuth}
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("got %+v, want %+v", got, tt.want)
 			}
 		})
 	}
