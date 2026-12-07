@@ -3,6 +3,7 @@ package server_test
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"slices"
 	"strings"
 	"testing"
@@ -10,20 +11,48 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/syahriarreza/postgres-mcp-go/internal/query"
 	"github.com/syahriarreza/postgres-mcp-go/internal/schema"
 	"github.com/syahriarreza/postgres-mcp-go/internal/server"
 	"github.com/syahriarreza/postgres-mcp-go/internal/testutil"
 )
 
+// setup customizes the server started by connectWith.
+type setup struct {
+	schemas []string
+	maxRows int
+	timeout time.Duration
+	logger  *slog.Logger
+}
+
 // connect starts the server over an in-memory transport and returns a
 // connected client session.
 func connect(t *testing.T, schemas ...string) (*mcp.ClientSession, context.Context) {
+	t.Helper()
+	return connectWith(t, setup{schemas: schemas})
+}
+
+func connectWith(t *testing.T, cfg setup) (*mcp.ClientSession, context.Context) {
 	t.Helper()
 	pool := testutil.Pool(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	t.Cleanup(cancel)
 
-	srv := server.New(schema.NewInspector(pool, schemas), "test")
+	if len(cfg.schemas) == 0 {
+		cfg.schemas = []string{"public"}
+	}
+	if cfg.maxRows == 0 {
+		cfg.maxRows = 100
+	}
+	if cfg.timeout == 0 {
+		cfg.timeout = 5 * time.Second
+	}
+	srv := server.New(server.Options{
+		Inspector: schema.NewInspector(pool, cfg.schemas),
+		Query:     query.NewRunner(pool, cfg.maxRows, cfg.timeout),
+		Logger:    cfg.logger,
+		Version:   "test",
+	})
 	serverTransport, clientTransport := mcp.NewInMemoryTransports()
 	ss, err := srv.Connect(ctx, serverTransport, nil)
 	if err != nil {
@@ -90,7 +119,7 @@ func TestToolsAreAdvertisedAsReadOnly(t *testing.T) {
 		}
 	}
 	slices.Sort(names)
-	if want := []string{"describe_table", "list_tables"}; !slices.Equal(names, want) {
+	if want := []string{"describe_table", "list_tables", "query"}; !slices.Equal(names, want) {
 		t.Errorf("tools = %v, want %v", names, want)
 	}
 }

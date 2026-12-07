@@ -46,9 +46,10 @@ func TestStdioEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatalf("connect over stdio: %v", err)
 	}
+	closed := false
 	defer func() {
-		if err := cs.Close(); err != nil {
-			t.Errorf("close session: %v", err)
+		if !closed {
+			_ = cs.Close()
 		}
 	}()
 
@@ -91,6 +92,42 @@ func TestStdioEndToEnd(t *testing.T) {
 	}
 	if !res.IsError {
 		t.Error("describing a hidden table succeeded, want a tool error")
+	}
+
+	queried := callText(t, ctx, cs, "query", map[string]any{"sql": "SELECT count(*) AS n FROM customers"})
+	if !strings.Contains(queried, `"rows":[[12]]`) {
+		t.Errorf("query output: %s", queried)
+	}
+	res, err = cs.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "query",
+		Arguments: map[string]any{"sql": "DROP TABLE customers"},
+	})
+	if err != nil || !res.IsError {
+		t.Errorf("DROP TABLE: err=%v isError=%v, want a tool error", err, res != nil && res.IsError)
+	}
+
+	// Close the session so the server exits and its stderr is complete.
+	closed = true
+	if err := cs.Close(); err != nil {
+		t.Errorf("close session: %v", err)
+	}
+	logs := stderr.String()
+	var queryRecords int
+	for line := range strings.Lines(strings.TrimSpace(logs)) {
+		var rec map[string]any
+		if err := json.Unmarshal([]byte(line), &rec); err != nil {
+			t.Errorf("stderr line is not JSON: %q", line)
+			continue
+		}
+		if rec["tool"] == "query" {
+			queryRecords++
+		}
+	}
+	if queryRecords != 2 {
+		t.Errorf("found %d query audit records on stderr, want 2:\n%s", queryRecords, logs)
+	}
+	if strings.Contains(logs, testutil.DatabaseURL()) || strings.Contains(logs, "pgmcp:pgmcp@") {
+		t.Errorf("stderr leaks the connection string:\n%s", logs)
 	}
 }
 

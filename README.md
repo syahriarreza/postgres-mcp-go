@@ -10,6 +10,9 @@ A read-only [Model Context Protocol](https://modelcontextprotocol.io) server, wr
 |------|---------|
 | `list_tables` | Tables and views in the allowed schemas, with approximate row counts |
 | `describe_table` | Columns, types, nullability, defaults, primary key and foreign keys of a table |
+| `query` | Runs one read-only SQL query and returns columns and rows as JSON |
+
+`query` is guarded in layers: a statement allowlist that sees through comments and string literals, a `READ ONLY` transaction that is always rolled back, `SET LOCAL statement_timeout` (`PGMCP_STATEMENT_TIMEOUT`, default 5s) and a row cap (`PGMCP_MAX_ROWS`, default 100). Every tool call is logged to stderr as JSON. For production, also connect with a role that only has `SELECT` privileges.
 
 Only schemas listed in `PGMCP_ALLOWED_SCHEMAS` (default `public`) are visible; a hidden table looks exactly like a missing one.
 

@@ -19,6 +19,7 @@ import (
 
 	"github.com/syahriarreza/postgres-mcp-go/internal/config"
 	"github.com/syahriarreza/postgres-mcp-go/internal/database"
+	"github.com/syahriarreza/postgres-mcp-go/internal/query"
 	"github.com/syahriarreza/postgres-mcp-go/internal/schema"
 	"github.com/syahriarreza/postgres-mcp-go/internal/server"
 )
@@ -27,8 +28,9 @@ import (
 var version = "dev"
 
 func main() {
-	// Logs go to stderr: stdout carries the MCP protocol.
-	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	// Logs go to stderr as JSON: stdout carries the MCP protocol, and
+	// structured records are easy to ship to a log pipeline.
+	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -51,9 +53,15 @@ func run(ctx context.Context, logger *slog.Logger) error {
 	}
 	defer pool.Close()
 
-	srv := server.New(schema.NewInspector(pool, cfg.AllowedSchemas), version)
+	srv := server.New(server.Options{
+		Inspector: schema.NewInspector(pool, cfg.AllowedSchemas),
+		Query:     query.NewRunner(pool, cfg.MaxRows, cfg.StatementTimeout),
+		Logger:    logger,
+		Version:   version,
+	})
 
-	logger.Info("serving MCP over stdio", "version", version, "allowed_schemas", cfg.AllowedSchemas)
+	logger.Info("serving MCP over stdio", "version", version, "allowed_schemas", cfg.AllowedSchemas,
+		"max_rows", cfg.MaxRows, "statement_timeout", cfg.StatementTimeout.String())
 	err = srv.Run(ctx, &mcp.StdioTransport{})
 	if errors.Is(err, context.Canceled) {
 		return nil // interrupted by a signal: a normal shutdown

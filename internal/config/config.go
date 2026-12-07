@@ -10,13 +10,23 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
+	"time"
 )
 
 // Environment variable names understood by the server.
 const (
-	EnvDatabaseURL    = "DATABASE_URL"
-	EnvAllowedSchemas = "PGMCP_ALLOWED_SCHEMAS"
+	EnvDatabaseURL      = "DATABASE_URL"
+	EnvAllowedSchemas   = "PGMCP_ALLOWED_SCHEMAS"
+	EnvMaxRows          = "PGMCP_MAX_ROWS"
+	EnvStatementTimeout = "PGMCP_STATEMENT_TIMEOUT"
+)
+
+// Defaults applied when the corresponding variable is unset or empty.
+const (
+	DefaultMaxRows          = 100
+	DefaultStatementTimeout = 5 * time.Second
 )
 
 // DefaultAllowedSchemas is used when PGMCP_ALLOWED_SCHEMAS is unset or empty.
@@ -31,6 +41,12 @@ type Config struct {
 	// AllowedSchemas lists the schemas whose objects may be exposed to MCP
 	// clients. Objects in any other schema are invisible to the tools.
 	AllowedSchemas []string
+
+	// MaxRows caps the number of rows the query tool returns per call.
+	MaxRows int
+
+	// StatementTimeout bounds how long a single query may run on the server.
+	StatementTimeout time.Duration
 }
 
 // Load reads the configuration from the process environment.
@@ -54,6 +70,13 @@ func FromLookup(lookup func(string) (string, bool)) (Config, error) {
 		errs = append(errs, fmt.Errorf("%s: %w", EnvAllowedSchemas, err))
 	}
 	cfg.AllowedSchemas = schemas
+
+	if cfg.MaxRows, err = parseMaxRows(get(lookup, EnvMaxRows)); err != nil {
+		errs = append(errs, fmt.Errorf("%s: %w", EnvMaxRows, err))
+	}
+	if cfg.StatementTimeout, err = parseTimeout(get(lookup, EnvStatementTimeout)); err != nil {
+		errs = append(errs, fmt.Errorf("%s: %w", EnvStatementTimeout, err))
+	}
 
 	if err := errors.Join(errs...); err != nil {
 		return Config{}, fmt.Errorf("invalid configuration: %w", err)
@@ -83,4 +106,27 @@ func parseSchemas(raw string) ([]string, error) {
 		}
 	}
 	return out, nil
+}
+
+func parseMaxRows(raw string) (int, error) {
+	if raw == "" {
+		return DefaultMaxRows, nil
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < 1 {
+		return 0, fmt.Errorf("must be a positive integer, got %q", raw)
+	}
+	return n, nil
+}
+
+// parseTimeout parses a Go duration such as "5s" or "1500ms".
+func parseTimeout(raw string) (time.Duration, error) {
+	if raw == "" {
+		return DefaultStatementTimeout, nil
+	}
+	d, err := time.ParseDuration(raw)
+	if err != nil || d < time.Millisecond {
+		return 0, fmt.Errorf("must be a duration of at least 1ms such as 5s or 1500ms, got %q", raw)
+	}
+	return d, nil
 }
