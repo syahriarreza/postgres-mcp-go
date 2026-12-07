@@ -29,6 +29,7 @@ services:
     profiles: [app]
     build: .
     image: postgres-mcp-go:local
+    pull_policy: build # a local image, never pulled from a registry
     depends_on:
       postgres:
         condition: service_healthy
