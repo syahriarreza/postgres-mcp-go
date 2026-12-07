@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/syahriarreza/postgres-mcp-go/internal/query"
@@ -23,6 +24,7 @@ type setup struct {
 	maxRows int
 	timeout time.Duration
 	logger  *slog.Logger
+	pool    *pgxpool.Pool // default: testutil.Pool, the demo superuser
 }
 
 // connect starts the server over an in-memory transport and returns a
@@ -34,7 +36,10 @@ func connect(t *testing.T, schemas ...string) (*mcp.ClientSession, context.Conte
 
 func connectWith(t *testing.T, cfg setup) (*mcp.ClientSession, context.Context) {
 	t.Helper()
-	pool := testutil.Pool(t)
+	pool := cfg.pool
+	if pool == nil {
+		pool = testutil.Pool(t)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	t.Cleanup(cancel)
 

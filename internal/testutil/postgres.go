@@ -106,10 +106,15 @@ const (
 // ReaderDatabaseURL returns DatabaseURL with the credentials of the demo
 // read-only role.
 func ReaderDatabaseURL() (string, error) {
+	return DatabaseURLAs(ReaderUser, ReaderPassword)
+}
+
+// DatabaseURLAs returns DatabaseURL with the given credentials.
+func DatabaseURLAs(user, password string) (string, error) {
 	u, err := url.Parse(DatabaseURL())
 	if err != nil {
 		return "", err
 	}
-	u.User = url.UserPassword(ReaderUser, ReaderPassword)
+	u.User = url.UserPassword(user, password)
 	return u.String(), nil
 }

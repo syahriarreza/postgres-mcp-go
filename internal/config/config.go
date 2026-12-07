@@ -25,6 +25,8 @@ const (
 	EnvHTTPAddr         = "PGMCP_HTTP_ADDR"
 	EnvAuthToken        = "PGMCP_AUTH_TOKEN" //nolint:gosec // G101: an environment variable name, not a credential
 	EnvInsecureNoAuth   = "PGMCP_INSECURE_NO_AUTH"
+
+	EnvAllowPrivilegedRole = "PGMCP_ALLOW_PRIVILEGED_ROLE"
 )
 
 // Transports the server can speak.
@@ -76,6 +78,11 @@ type Config struct {
 	// InsecureNoAuth disables authentication in HTTP mode. It is meant for
 	// local development only and has no effect when AuthToken is set.
 	InsecureNoAuth bool
+
+	// AllowPrivilegedRole lets the server start even though its database role
+	// is a superuser or may read files or run programs on the database host.
+	// The server refuses such a role by default.
+	AllowPrivilegedRole bool
 }
 
 // Load reads the configuration from the process environment.
@@ -108,6 +115,10 @@ func FromLookup(lookup func(string) (string, bool)) (Config, error) {
 	}
 
 	errs = append(errs, parseTransport(lookup, &cfg)...)
+
+	if cfg.AllowPrivilegedRole, err = parseBool(get(lookup, EnvAllowPrivilegedRole)); err != nil {
+		errs = append(errs, fmt.Errorf("%s: %w", EnvAllowPrivilegedRole, err))
+	}
 
 	if err := errors.Join(errs...); err != nil {
 		return Config{}, fmt.Errorf("invalid configuration: %w", err)
@@ -162,6 +173,18 @@ func parseTimeout(raw string) (time.Duration, error) {
 	return d, nil
 }
 
+// parseBool parses an optional boolean; empty means false.
+func parseBool(raw string) (bool, error) {
+	if raw == "" {
+		return false, nil
+	}
+	v, err := strconv.ParseBool(raw)
+	if err != nil {
+		return false, fmt.Errorf("must be true or false, got %q", raw)
+	}
+	return v, nil
+}
+
 // parseTransport fills the transport settings. HTTP mode without a token is
 // rejected unless authentication was explicitly disabled, so a server is
 // never exposed on the network unauthenticated by accident.
@@ -184,12 +207,9 @@ func parseTransport(lookup func(string) (string, bool), cfg *Config) []error {
 
 	// The token itself is never included in error messages.
 	cfg.AuthToken = get(lookup, EnvAuthToken)
-	if raw := get(lookup, EnvInsecureNoAuth); raw != "" {
-		v, err := strconv.ParseBool(raw)
-		if err != nil {
-			errs = append(errs, fmt.Errorf("%s: must be true or false, got %q", EnvInsecureNoAuth, raw))
-		}
-		cfg.InsecureNoAuth = v
+	var err error
+	if cfg.InsecureNoAuth, err = parseBool(get(lookup, EnvInsecureNoAuth)); err != nil {
+		errs = append(errs, fmt.Errorf("%s: %w", EnvInsecureNoAuth, err))
 	}
 
 	if cfg.Transport != TransportHTTP {

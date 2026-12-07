@@ -218,3 +218,39 @@ func TestTransport(t *testing.T) {
 		})
 	}
 }
+
+func TestAllowPrivilegedRole(t *testing.T) {
+	const dsn = "postgres://x"
+	tests := []struct {
+		raw     string
+		want    bool
+		wantErr bool
+	}{
+		{raw: "", want: false},
+		{raw: "false", want: false},
+		{raw: "true", want: true},
+		{raw: " TRUE ", want: true},
+		{raw: "1", want: true},
+		{raw: "always", wantErr: true},
+	}
+	for _, tt := range tests {
+		env := map[string]string{EnvDatabaseURL: dsn}
+		if tt.raw != "" {
+			env[EnvAllowPrivilegedRole] = tt.raw
+		}
+		cfg, err := FromLookup(lookupFrom(env))
+		if tt.wantErr {
+			if err == nil || !strings.Contains(err.Error(), EnvAllowPrivilegedRole) {
+				t.Errorf("%q: error = %v, want one naming %s", tt.raw, err, EnvAllowPrivilegedRole)
+			}
+			continue
+		}
+		if err != nil {
+			t.Errorf("%q: unexpected error %v", tt.raw, err)
+			continue
+		}
+		if cfg.AllowPrivilegedRole != tt.want {
+			t.Errorf("%q: AllowPrivilegedRole = %v, want %v", tt.raw, cfg.AllowPrivilegedRole, tt.want)
+		}
+	}
+}

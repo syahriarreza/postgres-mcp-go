@@ -46,6 +46,7 @@ Each layer works on its own. A query that slips past one is stopped by the next.
 | 8 | Schema allowlist | Discovery of sensitive schemas: `list_tables` and `describe_table` only show `PGMCP_ALLOWED_SCHEMAS`; a hidden table looks exactly like a missing one. | Server |
 | 9 | Audit log | Blind spots: every tool call is one JSON line on stderr with time, tool, duration, row count, SQL and error. Connection strings and tokens are never logged. | Server |
 | 10 | HTTP authentication | Unauthenticated network access: HTTP mode requires a bearer token (compared in constant time) and refuses to start without one. Cross-origin browser requests and DNS rebinding are rejected. | Server |
+| 11 | Privileged role check | Reading files or running programs on the database host: the server refuses to start when its role is a superuser or a member of `pg_read_server_files`, `pg_write_server_files` or `pg_execute_server_program`. See below. | Server + PostgreSQL catalog |
 
 ### Recommended: a read-only database role
 
@@ -60,6 +61,8 @@ ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO mcp_reader;
 ```
 
 The demo stack uses exactly this role (see [`demo/initdb/03-readonly-role.sql`](demo/initdb/03-readonly-role.sql)).
+
+**Why the server refuses powerful roles.** A query such as `SELECT pg_read_file('/etc/passwd')` is a plain `SELECT`: it passes the allowlist and works inside a `READ ONLY` transaction. Only the role can stop it. So at startup, before it serves any request, the server checks the PostgreSQL catalog (`pg_roles` and `pg_has_role`) for both the login role and the current role, and refuses to start if either one is a superuser, can switch to a superuser role, or is a direct or indirect member of `pg_read_server_files`, `pg_write_server_files` or `pg_execute_server_program`. The error names the offending role and membership. If you must run with such a role, for example against a disposable local database, set `PGMCP_ALLOW_PRIVILEGED_ROLE=true`: the server then starts and logs a warning on stderr.
 
 ### Know the limits
 
@@ -169,12 +172,13 @@ All settings are environment variables. See [`.env.example`](.env.example) for a
 | `PGMCP_HTTP_ADDR` | `127.0.0.1:8080` | Listen address in HTTP mode. The Docker image sets `0.0.0.0:8080`. |
 | `PGMCP_AUTH_TOKEN` | *(none)* | Bearer token required in HTTP mode, at least 16 characters. |
 | `PGMCP_INSECURE_NO_AUTH` | `false` | Set to `true` to run HTTP mode without a token. Local development only. |
+| `PGMCP_ALLOW_PRIVILEGED_ROLE` | `false` | Set to `true` to start even though the database role is a superuser or can read files or run programs on the database host. Logs a warning. Not for production. |
 
 Development and test variables:
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `PGMCP_TEST_DATABASE_URL` | demo database | Database used by the integration tests. |
+| `PGMCP_TEST_DATABASE_URL` | demo database | Database used by the integration tests. They connect as the demo superuser to create throwaway roles, and start the server as the read-only role. |
 | `PGMCP_TEST_REQUIRE_DB` | unset | Set to `1` to fail, instead of skip, integration tests when the database is unreachable. |
 | `PGMCP_DEMO_PORT` | `55432` | Host port of the demo database in `docker-compose.yml`. |
 | `PGMCP_APP_PORT` | `8080` | Host port of the MCP server in the compose `app` profile. |
@@ -190,7 +194,7 @@ PGMCP_TEST_REQUIRE_DB=1 go test ./...  # make a missing database a failure
 docker compose down                  # the next start re-seeds the demo data
 ```
 
-The tests cover each guardrail, including bypass attempts that skip the application checks and send writes straight into the read-only transaction, statement timeouts with `pg_sleep`, the read-only role, HTTP authentication, and end-to-end sessions over stdio and HTTP with the real binary. CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs `go vet`, `golangci-lint`, the full test suite with the race detector against a PostgreSQL service container, and a Docker build.
+The tests cover each guardrail, including bypass attempts that skip the application checks and send writes straight into the read-only transaction, statement timeouts with `pg_sleep`, the read-only role (including `pg_read_file`), the privileged role check with throwaway roles, HTTP authentication, and end-to-end sessions over stdio and HTTP with the real binary. CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs `go vet`, `golangci-lint`, the full test suite with the race detector against a PostgreSQL service container, and a Docker build.
 
 ```text
 cmd/postgres-mcp-go   entry point: configuration, transports, healthcheck command

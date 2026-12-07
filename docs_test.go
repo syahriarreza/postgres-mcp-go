@@ -111,6 +111,9 @@ func TestReadmeDefaultsMatchCode(t *testing.T) {
 		config.EnvStatementTimeout: config.DefaultStatementTimeout.String(),
 		config.EnvTransport:        config.DefaultTransport,
 		config.EnvHTTPAddr:         config.DefaultHTTPAddr,
+		// Safe by default: the opt-outs are off unless set.
+		config.EnvInsecureNoAuth:      "false",
+		config.EnvAllowPrivilegedRole: "false",
 	}
 	for name, want := range defaults {
 		cells := strings.Split(rows[name], "|")

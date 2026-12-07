@@ -13,6 +13,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/syahriarreza/postgres-mcp-go/internal/database"
 	"github.com/syahriarreza/postgres-mcp-go/internal/query"
 	"github.com/syahriarreza/postgres-mcp-go/internal/testutil"
 )
@@ -88,6 +89,37 @@ func TestQueryToolRejectsWrites(t *testing.T) {
 	})
 	if got, _ := json.Marshal(out.Rows); string(got) != `[[12,34,null]]` {
 		t.Errorf("demo data changed: %s", got)
+	}
+}
+
+// TestQueryToolCannotReadServerFilesAsReader runs the query tool as the
+// demo read-only role: file access functions pass the statement allowlist and
+// work in a READ ONLY transaction, so the role is what stops them. The server
+// refuses to start with roles that could call them (see cmd and
+// database.CheckRole).
+func TestQueryToolCannotReadServerFilesAsReader(t *testing.T) {
+	testutil.RequireDatabase(t)
+	dsn, err := testutil.ReaderDatabaseURL()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool, err := database.Connect(t.Context(), dsn)
+	if err != nil {
+		t.Fatalf("connect as %s: %v", testutil.ReaderUser, err)
+	}
+	t.Cleanup(pool.Close)
+	cs, _ := connectWith(t, setup{pool: pool})
+
+	for _, sql := range []string{
+		"SELECT pg_read_file('/etc/hostname')",
+		"SELECT pg_read_file('postgresql.conf')",
+		"SELECT pg_read_binary_file('/etc/passwd')",
+		"SELECT * FROM pg_ls_dir('.')",
+	} {
+		msg := callError(t, cs, "query", map[string]any{"sql": sql})
+		if !strings.Contains(msg, "permission denied") {
+			t.Errorf("%s: error = %q, want permission denied", sql, msg)
+		}
 	}
 }
 

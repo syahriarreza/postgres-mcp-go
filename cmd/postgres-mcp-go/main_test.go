@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"os"
 	"os/exec"
 	"strings"
 	"testing"
@@ -23,14 +22,15 @@ func TestStdioEndToEnd(t *testing.T) {
 		t.Skip("skipping end-to-end test in -short mode")
 	}
 	testutil.RequireDatabase(t)
+	dsn := readerURL(t)
 
 	// Generous timeout: the first run may need to compile the binary.
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 
 	cmd := exec.Command("go", "run", ".")
-	cmd.Env = append(os.Environ(),
-		config.EnvDatabaseURL+"="+testutil.DatabaseURL(),
+	cmd.Env = cleanEnv(
+		config.EnvDatabaseURL+"="+dsn,
 		config.EnvAllowedSchemas+"=public",
 	)
 	var stderr bytes.Buffer
@@ -105,6 +105,14 @@ func TestStdioEndToEnd(t *testing.T) {
 	if err != nil || !res.IsError {
 		t.Errorf("DROP TABLE: err=%v isError=%v, want a tool error", err, res != nil && res.IsError)
 	}
+	// The read-only role cannot read files on the database host.
+	res, err = cs.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "query",
+		Arguments: map[string]any{"sql": "SELECT pg_read_file('/etc/hostname')"},
+	})
+	if err != nil || !res.IsError || !strings.Contains(textOf(res), "permission denied") {
+		t.Errorf("pg_read_file: err=%v result=%+v, want a permission denied tool error", err, res)
+	}
 
 	// Close the session so the server exits and its stderr is complete.
 	closed = true
@@ -123,10 +131,10 @@ func TestStdioEndToEnd(t *testing.T) {
 			queryRecords++
 		}
 	}
-	if queryRecords != 2 {
-		t.Errorf("found %d query audit records on stderr, want 2:\n%s", queryRecords, logs)
+	if queryRecords != 3 {
+		t.Errorf("found %d query audit records on stderr, want 3:\n%s", queryRecords, logs)
 	}
-	if strings.Contains(logs, testutil.DatabaseURL()) || strings.Contains(logs, "pgmcp:pgmcp@") {
+	if strings.Contains(logs, dsn) || strings.Contains(logs, testutil.ReaderUser+":"+testutil.ReaderPassword+"@") {
 		t.Errorf("stderr leaks the connection string:\n%s", logs)
 	}
 }
@@ -138,14 +146,30 @@ func callText(t *testing.T, ctx context.Context, cs *mcp.ClientSession, tool str
 	if err != nil {
 		t.Fatalf("%s: %v", tool, err)
 	}
+	if res.IsError {
+		t.Fatalf("%s returned a tool error: %s", tool, textOf(res))
+	}
+	return textOf(res)
+}
+
+// textOf concatenates the text content of a tool result.
+func textOf(res *mcp.CallToolResult) string {
 	var b strings.Builder
 	for _, c := range res.Content {
 		if tc, ok := c.(*mcp.TextContent); ok {
 			b.WriteString(tc.Text)
 		}
 	}
-	if res.IsError {
-		t.Fatalf("%s returned a tool error: %s", tool, b.String())
-	}
 	return b.String()
+}
+
+// readerURL returns the DSN of the demo read-only role. The server refuses to
+// start as the demo superuser; see role_test.go.
+func readerURL(t *testing.T) string {
+	t.Helper()
+	dsn, err := testutil.ReaderDatabaseURL()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dsn
 }

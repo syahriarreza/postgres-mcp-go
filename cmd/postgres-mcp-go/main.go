@@ -85,6 +85,10 @@ func run(ctx context.Context, logger *slog.Logger) error {
 	}
 	defer pool.Close()
 
+	if err := checkRole(ctx, cfg, pool, logger); err != nil {
+		return err
+	}
+
 	srv := server.New(server.Options{
 		Inspector: schema.NewInspector(pool, cfg.AllowedSchemas),
 		Query:     query.NewRunner(pool, cfg.MaxRows, cfg.StatementTimeout),
@@ -105,6 +109,28 @@ func run(ctx context.Context, logger *slog.Logger) error {
 		return nil // interrupted by a signal: a normal shutdown
 	}
 	return err
+}
+
+// checkRole refuses a database role that could read files, write files or run
+// programs on the database host: AI-written SQL such as
+// SELECT pg_read_file('/etc/passwd') passes every read-only guardrail.
+// PGMCP_ALLOW_PRIVILEGED_ROLE=true downgrades the refusal to a warning. A
+// failed check is always a refusal.
+func checkRole(ctx context.Context, cfg config.Config, pool database.Querier, logger *slog.Logger) error {
+	err := database.CheckRole(ctx, pool)
+	var priv *database.PrivilegedRoleError
+	if !errors.As(err, &priv) {
+		return err
+	}
+	if cfg.AllowPrivilegedRole {
+		logger.Warn("starting with a privileged database role because "+config.EnvAllowPrivilegedRole+"=true; "+
+			"AI-written queries can read server files and bypass read-only guardrails",
+			"reasons", priv.Reasons)
+		return nil
+	}
+	return fmt.Errorf("%w. Connect with a least-privileged role that is not a superuser and not a member of %s "+
+		"(see \"Recommended: a read-only database role\" in the README), or set %s=true to start anyway",
+		err, strings.Join(database.FileAccessRoles, ", "), config.EnvAllowPrivilegedRole)
 }
 
 func serveHTTP(ctx context.Context, cfg config.Config, srv *mcp.Server, logger *slog.Logger) error {

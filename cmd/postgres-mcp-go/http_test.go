@@ -101,7 +101,7 @@ func TestHTTPEndToEnd(t *testing.T) {
 	var stderr syncBuffer // read while the server is still writing to it
 	cmd := exec.Command(bin)
 	cmd.Env = cleanEnv(
-		config.EnvDatabaseURL+"="+testutil.DatabaseURL(),
+		config.EnvDatabaseURL+"="+readerURL(t),
 		config.EnvTransport+"=http",
 		config.EnvHTTPAddr+"="+addr,
 		config.EnvAuthToken+"="+httpToken,
