@@ -20,6 +20,10 @@ Only schemas listed in `PGMCP_ALLOWED_SCHEMAS` (default `public`) are visible; a
 
 Set `PGMCP_TRANSPORT=http` to serve the MCP streamable HTTP transport at `/mcp` (listen address `PGMCP_HTTP_ADDR`, default `127.0.0.1:8080`). Clients must send `Authorization: Bearer <PGMCP_AUTH_TOKEN>`; the server refuses to start without a token unless `PGMCP_INSECURE_NO_AUTH=true` is set for local development. `GET /healthz` returns 200 without authentication.
 
+## Docker
+
+`docker build -t postgres-mcp-go .` builds a small distroless image that runs as a non-root user and defaults to HTTP mode on port 8080. `docker compose --profile app up -d --wait` starts the server together with the demo database, connected as the read-only role `mcp_reader`.
+
 ## Development
 
 Requires Go 1.25+ (older Go versions download the toolchain pinned in `go.mod` automatically) and Docker.

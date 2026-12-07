@@ -30,7 +30,7 @@ const (
 
 	// DefaultTestDatabaseURL points at the demo database from docker-compose.yml.
 	// The credentials are throwaway values for a local, seeded demo container.
-	DefaultTestDatabaseURL = "postgres://pgmcp:pgmcp@localhost:55432/pgmcp_demo?sslmode=disable"
+	DefaultTestDatabaseURL = "postgres://pgmcp:pgmcp@localhost:55432/pgmcp_demo?sslmode=disable" //nolint:gosec // G101: documented throwaway demo credentials
 
 	connectTimeout = 3 * time.Second
 )
@@ -95,4 +95,21 @@ func redact(dsn string) string {
 		return dsn
 	}
 	return u.Redacted()
+}
+
+// Demo read-only role created by demo/initdb/03-readonly-role.sql.
+const (
+	ReaderUser     = "mcp_reader"
+	ReaderPassword = "mcp_reader"
+)
+
+// ReaderDatabaseURL returns DatabaseURL with the credentials of the demo
+// read-only role.
+func ReaderDatabaseURL() (string, error) {
+	u, err := url.Parse(DatabaseURL())
+	if err != nil {
+		return "", err
+	}
+	u.User = url.UserPassword(ReaderUser, ReaderPassword)
+	return u.String(), nil
 }

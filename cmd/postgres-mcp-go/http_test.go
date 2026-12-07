@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -97,7 +98,7 @@ func TestHTTPEndToEnd(t *testing.T) {
 	addr := freeAddr(t)
 	base := "http://" + addr
 
-	var stderr bytes.Buffer
+	var stderr syncBuffer // read while the server is still writing to it
 	cmd := exec.Command(bin)
 	cmd.Env = cleanEnv(
 		config.EnvDatabaseURL+"="+testutil.DatabaseURL(),
@@ -156,6 +157,25 @@ func TestHTTPEndToEnd(t *testing.T) {
 	if strings.Contains(stderr.String(), httpToken) {
 		t.Error("server logs contain the bearer token")
 	}
+}
+
+// syncBuffer is a bytes.Buffer that is safe for one writer and concurrent
+// readers.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
 }
 
 type authTransport struct{}

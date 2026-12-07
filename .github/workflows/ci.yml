@@ -1,0 +1,84 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    name: Vet and lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: go vet
+        run: go vet ./...
+      - name: golangci-lint
+        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        with:
+          version: v2.15.0
+
+  test:
+    name: Test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:18.6-alpine3.24
+        env:
+          # Throwaway credentials of the demo database, as in docker-compose.yml.
+          POSTGRES_USER: pgmcp
+          POSTGRES_PASSWORD: pgmcp
+          POSTGRES_DB: pgmcp_demo
+        ports:
+          - 55432:5432
+        options: >-
+          --health-cmd "pg_isready -U pgmcp -d pgmcp_demo"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 30
+    env:
+      # Fail instead of skipping integration tests if the database is missing.
+      PGMCP_TEST_REQUIRE_DB: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Load the demo schema and data
+        env:
+          PGPASSWORD: pgmcp
+        run: |
+          for f in demo/initdb/*.sql; do
+            psql -v ON_ERROR_STOP=1 -h localhost -p 55432 -U pgmcp -d pgmcp_demo -f "$f"
+          done
+      - name: go test
+        run: go test -race -count=1 ./...
+
+  docker:
+    name: Docker image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: docker build
+        run: docker build --build-arg VERSION="${GITHUB_SHA::12}" -t postgres-mcp-go .
+      - name: Image runs as non-root
+        run: test "$(docker image inspect postgres-mcp-go --format '{{.Config.User}}')" = "nonroot:nonroot"

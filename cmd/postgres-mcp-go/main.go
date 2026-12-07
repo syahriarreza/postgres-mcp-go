@@ -15,7 +15,9 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -38,10 +40,37 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	if len(os.Args) > 1 && os.Args[1] == "healthcheck" {
+		os.Exit(healthcheck(ctx))
+	}
+
 	if err := run(ctx, logger); err != nil {
 		logger.Error("server stopped", "error", err)
 		os.Exit(1)
 	}
+}
+
+// healthcheck implements `postgres-mcp-go healthcheck` for container
+// healthchecks: it exits 0 when the HTTP server configured by the
+// environment answers on /healthz. In stdio mode there is no endpoint to
+// probe, so it reports success.
+func healthcheck(ctx context.Context) int {
+	if !strings.EqualFold(strings.TrimSpace(os.Getenv(config.EnvTransport)), config.TransportHTTP) {
+		fmt.Println("healthcheck: stdio transport, nothing to probe")
+		return 0
+	}
+	addr := strings.TrimSpace(os.Getenv(config.EnvHTTPAddr))
+	if addr == "" {
+		addr = config.DefaultHTTPAddr
+	}
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	if err := httpserver.Probe(ctx, addr); err != nil {
+		fmt.Fprintln(os.Stderr, "healthcheck:", err)
+		return 1
+	}
+	fmt.Println("healthcheck: ok")
+	return 0
 }
 
 func run(ctx context.Context, logger *slog.Logger) error {
@@ -87,7 +116,8 @@ func serveHTTP(ctx context.Context, cfg config.Config, srv *mcp.Server, logger *
 	if err != nil {
 		return err
 	}
-	ln, err := net.Listen("tcp", cfg.HTTPAddr)
+	var lc net.ListenConfig
+	ln, err := lc.Listen(ctx, "tcp", cfg.HTTPAddr)
 	if err != nil {
 		return err
 	}

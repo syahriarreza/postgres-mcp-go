@@ -23,7 +23,7 @@ const (
 	EnvStatementTimeout = "PGMCP_STATEMENT_TIMEOUT"
 	EnvTransport        = "PGMCP_TRANSPORT"
 	EnvHTTPAddr         = "PGMCP_HTTP_ADDR"
-	EnvAuthToken        = "PGMCP_AUTH_TOKEN"
+	EnvAuthToken        = "PGMCP_AUTH_TOKEN" //nolint:gosec // G101: an environment variable name, not a credential
 	EnvInsecureNoAuth   = "PGMCP_INSECURE_NO_AUTH"
 )
 

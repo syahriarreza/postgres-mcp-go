@@ -86,7 +86,8 @@ func listTools(t *testing.T, endpoint string, client *http.Client) ([]string, er
 	return names, nil
 }
 
-func post(t *testing.T, url, authorization string) *http.Response {
+// post sends a raw MCP initialize request and returns the status and body.
+func post(t *testing.T, url, authorization string) (int, string) {
 	t.Helper()
 	req, err := http.NewRequest(http.MethodPost, url, strings.NewReader(initializeBody))
 	if err != nil {
@@ -101,8 +102,12 @@ func post(t *testing.T, url, authorization string) *http.Response {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = resp.Body.Close() })
-	return resp
+	defer func() { _ = resp.Body.Close() }()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resp.StatusCode, string(body)
 }
 
 func TestHandlerRequiresTokenOrExplicitInsecure(t *testing.T) {
@@ -125,12 +130,11 @@ func TestUnauthorizedRequestsAreRejected(t *testing.T) {
 		"empty bearer":      "Bearer ",
 	} {
 		t.Run(name, func(t *testing.T) {
-			resp := post(t, endpoint, authz)
-			if resp.StatusCode != http.StatusUnauthorized {
-				t.Errorf("status = %d, want 401", resp.StatusCode)
+			status, body := post(t, endpoint, authz)
+			if status != http.StatusUnauthorized {
+				t.Errorf("status = %d, want 401", status)
 			}
-			body, _ := io.ReadAll(resp.Body)
-			if strings.Contains(string(body), token) {
+			if strings.Contains(body, token) {
 				t.Errorf("response leaks the token: %s", body)
 			}
 		})
@@ -146,9 +150,8 @@ func TestUnauthorizedRequestsAreRejected(t *testing.T) {
 func TestAuthorizedClientCanListTools(t *testing.T) {
 	ts := startServer(t, httpserver.Options{Token: token})
 
-	resp := post(t, ts.URL+httpserver.MCPPath, "Bearer "+token)
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("initialize with token: status = %d", resp.StatusCode)
+	if status, body := post(t, ts.URL+httpserver.MCPPath, "Bearer "+token); status != http.StatusOK {
+		t.Fatalf("initialize with token: status = %d: %s", status, body)
 	}
 
 	client := &http.Client{Transport: bearer{token: token, next: http.DefaultTransport}}
@@ -238,5 +241,45 @@ func TestServeShutsDownOnCancel(t *testing.T) {
 		}
 	case <-time.After(15 * time.Second):
 		t.Fatal("Serve did not return after cancel")
+	}
+}
+
+func TestProbe(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := httpserver.Handler(mcpServer(), httpserver.Options{Token: token})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- httpserver.Serve(ctx, ln, h, nil) }()
+	t.Cleanup(func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Errorf("Serve: %v", err)
+		}
+	})
+
+	_, port, _ := net.SplitHostPort(ln.Addr().String())
+	for _, addr := range []string{"127.0.0.1:" + port, "0.0.0.0:" + port, ":" + port} {
+		if err := httpserver.Probe(t.Context(), addr); err != nil {
+			t.Errorf("Probe(%q) = %v, want nil", addr, err)
+		}
+	}
+
+	closed, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	deadAddr := closed.Addr().String()
+	_ = closed.Close()
+	if err := httpserver.Probe(t.Context(), deadAddr); err == nil {
+		t.Error("Probe of a closed port succeeded")
+	}
+	if err := httpserver.Probe(t.Context(), "no-port"); err == nil {
+		t.Error("Probe of an invalid address succeeded")
 	}
 }

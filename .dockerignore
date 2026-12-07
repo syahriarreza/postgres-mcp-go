@@ -1,0 +1,11 @@
+# Only go.mod, go.sum, cmd/ and internal/ are needed to build the image.
+.git
+.github
+.env
+.env.*
+bin/
+dist/
+demo/
+*.md
+docker-compose.yml
+Dockerfile
