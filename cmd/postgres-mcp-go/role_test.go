@@ -8,8 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/modelcontextprotocol/go-sdk/mcp"
-
 	"github.com/syahriarreza/postgres-mcp-go/internal/config"
 	"github.com/syahriarreza/postgres-mcp-go/internal/testutil"
 )
@@ -106,23 +104,13 @@ func TestAllowPrivilegedRoleOverStdio(t *testing.T) {
 		t.Skip("skipping binary test in -short mode")
 	}
 	testutil.RequireDatabase(t)
-	bin := buildBinary(t)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	cmd := exec.Command(bin)
-	cmd.Env = cleanEnv(
+	cs, stderr := startStdio(t, ctx,
 		config.EnvDatabaseURL+"="+testutil.DatabaseURL(),
 		config.EnvAllowPrivilegedRole+"=true",
 	)
-	var stderr syncBuffer
-	cmd.Stderr = &stderr
-
-	client := mcp.NewClient(&mcp.Implementation{Name: "override-test", Version: "test"}, nil)
-	cs, err := client.Connect(ctx, &mcp.CommandTransport{Command: cmd}, nil)
-	if err != nil {
-		t.Fatalf("connect over stdio: %v\n%s", err, stderr.String())
-	}
 	if out := callText(t, ctx, cs, "query", map[string]any{"sql": "SELECT 1 AS one"}); !strings.Contains(out, `"rows":[[1]]`) {
 		t.Errorf("query: %s", out)
 	}

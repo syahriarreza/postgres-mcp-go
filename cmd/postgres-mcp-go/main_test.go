@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"os/exec"
@@ -15,8 +14,42 @@ import (
 	"github.com/syahriarreza/postgres-mcp-go/internal/testutil"
 )
 
-// TestStdioEndToEnd launches the real binary with `go run .`, exactly as an MCP
-// client would launch it, and talks to it over stdin/stdout.
+// startStdio launches the built server binary the way an MCP client does and
+// connects to it over stdin/stdout. Whatever happens in the test (success,
+// failure or timeout), the session is closed and the process killed when the
+// test ends, so no server outlives it.
+func startStdio(t *testing.T, ctx context.Context, env ...string) (*mcp.ClientSession, *syncBuffer) {
+	t.Helper()
+	cmd := exec.Command(buildBinary(t))
+	cmd.Env = cleanEnv(env...)
+	stderr := &syncBuffer{}
+	cmd.Stderr = stderr
+	// Bound Wait even if something still held the stderr pipe open.
+	cmd.WaitDelay = 5 * time.Second
+
+	client := mcp.NewClient(&mcp.Implementation{Name: "stdio-e2e", Version: "test"}, nil)
+	// Close shuts the server down by closing stdin, then signals and kills it
+	// if it has not exited after TerminateDuration.
+	cs, err := client.Connect(ctx, &mcp.CommandTransport{Command: cmd, TerminateDuration: 2 * time.Second}, nil)
+	t.Cleanup(func() {
+		if cs != nil {
+			_ = cs.Close() // a no-op if the test already closed the session
+		}
+		if cmd.Process != nil {
+			_ = cmd.Process.Kill() // a no-op once the process has exited
+		}
+		if t.Failed() {
+			t.Logf("server stderr:\n%s", stderr.String())
+		}
+	})
+	if err != nil {
+		t.Fatalf("connect over stdio: %v", err)
+	}
+	return cs, stderr
+}
+
+// TestStdioEndToEnd launches the built server binary exactly as an MCP client
+// would launch it, and talks to it over stdin/stdout.
 func TestStdioEndToEnd(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping end-to-end test in -short mode")
@@ -24,34 +57,12 @@ func TestStdioEndToEnd(t *testing.T) {
 	testutil.RequireDatabase(t)
 	dsn := readerURL(t)
 
-	// Generous timeout: the first run may need to compile the binary.
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-
-	cmd := exec.Command("go", "run", ".")
-	cmd.Env = cleanEnv(
+	cs, stderr := startStdio(t, ctx,
 		config.EnvDatabaseURL+"="+dsn,
 		config.EnvAllowedSchemas+"=public",
 	)
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	t.Cleanup(func() {
-		if t.Failed() {
-			t.Logf("server stderr:\n%s", stderr.String())
-		}
-	})
-
-	client := mcp.NewClient(&mcp.Implementation{Name: "e2e-test", Version: "test"}, nil)
-	cs, err := client.Connect(ctx, &mcp.CommandTransport{Command: cmd}, nil)
-	if err != nil {
-		t.Fatalf("connect over stdio: %v", err)
-	}
-	closed := false
-	defer func() {
-		if !closed {
-			_ = cs.Close()
-		}
-	}()
 
 	if got := cs.InitializeResult().ServerInfo.Name; got != "postgres-mcp-go" {
 		t.Errorf("server name = %q", got)
@@ -115,7 +126,6 @@ func TestStdioEndToEnd(t *testing.T) {
 	}
 
 	// Close the session so the server exits and its stderr is complete.
-	closed = true
 	if err := cs.Close(); err != nil {
 		t.Errorf("close session: %v", err)
 	}
