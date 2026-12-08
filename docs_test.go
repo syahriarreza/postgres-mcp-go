@@ -165,6 +165,55 @@ func TestMarkdownJSONSnippetsAreValid(t *testing.T) {
 	t.Logf("validated %d JSON snippets", total)
 }
 
+// TestDemoGIF keeps the README demo honest: the GIF is shown near the top of
+// the README, stays small, and replays a transcript whose questions are the
+// ones docs/demo.md asks, including a rejected write.
+func TestDemoGIF(t *testing.T) {
+	info, err := os.Stat(filepath.Join("docs", "demo.gif"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const limit = 5 << 20
+	if info.Size() > limit {
+		t.Errorf("docs/demo.gif is %d bytes, more than %d", info.Size(), limit)
+	}
+
+	readme := readFile(t, "README.md")
+	gif := strings.Index(readme, "](docs/demo.gif)")
+	if gif < 0 || gif > strings.Index(readme, "\n## Why\n") {
+		t.Error("README should show docs/demo.gif before the Why section")
+	}
+
+	var transcript struct {
+		Scenes []struct {
+			Prompt string `json:"prompt"`
+			Events []struct {
+				Tool    string `json:"tool"`
+				IsError bool   `json:"is_error"`
+			} `json:"events"`
+		} `json:"scenes"`
+	}
+	if err := json.Unmarshal([]byte(readFile(t, filepath.Join("docs", "demo-transcript.json"))), &transcript); err != nil {
+		t.Fatal(err)
+	}
+	if len(transcript.Scenes) < 3 {
+		t.Errorf("the demo transcript has %d scenes, want at least 3", len(transcript.Scenes))
+	}
+	demo := readFile(t, filepath.Join("docs", "demo.md"))
+	rejected := false
+	for _, s := range transcript.Scenes {
+		if !strings.Contains(demo, "\n> "+s.Prompt+"\n") {
+			t.Errorf("transcript prompt is not a question in docs/demo.md: %q", s.Prompt)
+		}
+		for _, e := range s.Events {
+			rejected = rejected || (e.Tool == "query" && e.IsError)
+		}
+	}
+	if !rejected {
+		t.Error("the demo transcript has no rejected query")
+	}
+}
+
 func readFile(t *testing.T, path string) string {
 	t.Helper()
 	b, err := os.ReadFile(path)

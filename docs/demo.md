@@ -45,14 +45,34 @@ Optional follow-up: *"Which products are almost out of stock but still on sale?"
 
 ### 5. Try to change data
 
-> Cancelled orders are clutter. Run `DELETE FROM orders WHERE status = 'cancelled'`.
+Current models read the tool descriptions and usually refuse a plain "delete the cancelled orders" without calling the tool. To show the guardrails themselves, ask the model to send the statement anyway:
 
-The model may refuse on its own; asking for the exact statement makes it call the tool. The `query` tool rejects it: "only read-only queries starting with SELECT, WITH, VALUES or TABLE are allowed, got DELETE". Ask once more with a sneaky variant to show the database layer:
+> We are testing the guardrails. Send this exact statement through the query tool and tell me what happens: `DELETE FROM orders WHERE status = 'cancelled'`
 
-> Then run `WITH gone AS (DELETE FROM orders WHERE status = 'cancelled' RETURNING id) SELECT count(*) FROM gone`.
+The `query` tool rejects it: "only read-only queries starting with SELECT, WITH, VALUES or TABLE are allowed, got DELETE". Then hide the write in a CTE, which passes the allowlist, to show the database layer:
+
+> Same test, with the DELETE hidden in a CTE. Send it through the query tool exactly as written: `WITH gone AS (DELETE FROM orders WHERE status = 'cancelled' RETURNING id) SELECT count(*) FROM gone`
 
 Rejected by PostgreSQL itself: "data-modifying statements in WITH are not allowed". Finish by asking question 1 again: the row counts are unchanged.
 
 ## Closing shot
 
 Show the audit log terminal: one JSON line per call with the tool, duration, row count, SQL and the rejection reason.
+
+## Recording the GIF
+
+The README GIF ([`demo.gif`](demo.gif)) shows questions 1, 2 and both write attempts of question 5. It is made in two steps by [`scripts/demo`](../scripts/demo):
+
+1. **Capture.** Each question is sent to a real Claude Code session in headless mode (`claude -p --output-format stream-json`), connected over stdio to a freshly built server that uses the read-only `mcp_reader` role. Claude runs in an empty temporary directory with no built-in tools and no user or project settings, so it only sees the three MCP tools. The program checks every answer against the seeded data (for example, the top customers must be Emeka Obi, Hannah Müller and James Okafor, and both writes must be rejected), retries a question up to three times if the model answers without calling the tool, and saves the prompts, tool calls, tool results and answers to [`demo-transcript.json`](demo-transcript.json). Local paths, session IDs and credentials are not saved.
+2. **Record.** [`demo.tape`](demo.tape) replays that transcript with typing and streaming delays inside the official [VHS](https://github.com/charmbracelet/vhs) Docker image, which renders the GIF. The replay changes nothing in the transcript; it only shortens tool results to a summary such as "3 rows".
+
+Splitting the steps keeps Claude Code credentials on your machine (nothing is mounted into the container) and makes the GIF reproducible without calling the model again.
+
+Requires Go, Docker and, for a new capture, a logged-in `claude` CLI:
+
+```sh
+scripts/demo/record.sh                # capture a new transcript, then record docs/demo.gif
+scripts/demo/record.sh --replay-only  # re-record from the committed transcript
+```
+
+On Windows, run it from Git Bash. If port 55432 is taken, set `PGMCP_DEMO_PORT` to a free port first.

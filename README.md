@@ -6,6 +6,10 @@
 
 `postgres-mcp-go` is a read-only Model Context Protocol (MCP) server written in Go. Point it at a database and your team can ask things like *"Who were our top customers last quarter?"* in plain English. The AI explores the schema, writes the SQL and reads the result. Every query passes through several independent guardrails, so a confused or manipulated model cannot write, lock up or flood your database.
 
+![Claude Code lists the tables of the demo store database, finds the top customers with one SQL query, then tries a DELETE and a DELETE hidden in a CTE, which are both rejected](docs/demo.gif)
+
+*A real Claude Code session (`claude -p`) against the demo database: two business questions answered, two write attempts rejected. [How it was recorded](docs/demo.md#recording-the-gif).*
+
 ## Why
 
 Connecting an AI assistant straight to a database is risky:

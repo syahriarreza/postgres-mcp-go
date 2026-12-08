@@ -6,6 +6,8 @@
 bin/
 dist/
 demo/
+docs/
+scripts/
 *.md
 docker-compose.yml
 Dockerfile

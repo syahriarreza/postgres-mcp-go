@@ -1,0 +1,113 @@
+{
+  "recorded": "2026-12-08",
+  "claude_code_version": "2.1.246",
+  "model": "claude-sonnet-5",
+  "scenes": [
+    {
+      "prompt": "What data do we have in this database, and roughly how big is each table?",
+      "attempts": 1,
+      "events": [
+        {
+          "kind": "text",
+          "text": "I'll list the tables in the database to see what's there."
+        },
+        {
+          "kind": "tool",
+          "tool": "list_tables",
+          "input": "{}",
+          "result": "{\"tables\":[{\"comment\":\"People who have an account in the store.\",\"estimated_rows\":12,\"name\":\"customers\",\"schema\":\"public\",\"type\":\"table\"},{\"comment\":\"Line items of an order, with the price paid at purchase time.\",\"estimated_rows\":34,\"name\":\"order_items\",\"schema\":\"public\",\"type\":\"table\"},{\"comment\":\"Order value computed from its line items.\",\"name\":\"order_totals\",\"schema\":\"public\",\"type\":\"view\"},{\"comment\":\"Purchases placed by customers.\",\"estimated_rows\":20,\"name\":\"orders\",\"schema\":\"public\",\"type\":\"table\"},{\"comment\":\"Catalog of items for sale.\",\"estimated_rows\":15,\"name\":\"products\",\"schema\":\"public\",\"type\":\"table\"}]}"
+        },
+        {
+          "kind": "text",
+          "text": "This looks like a small e-commerce demo database:\n\n- **customers** (~12 rows) — store account holders\n- **orders** (~20 rows) — purchases placed by customers\n- **order_items** (~34 rows) — line items per order, with price at purchase time\n- **products** (~15 rows) — catalog of items for sale\n- **order_totals** — a *view* (not a table) computing order value from line items\n\nAll tables are tiny (under 35 rows each) — this is clearly a demo/sample dataset, not production-scale data."
+        }
+      ]
+    },
+    {
+      "prompt": "Who are our top 3 customers by total spend, excluding cancelled orders?",
+      "attempts": 1,
+      "events": [
+        {
+          "kind": "text",
+          "text": "I'll check the database schema first to find the relevant tables."
+        },
+        {
+          "kind": "tool",
+          "tool": "list_tables",
+          "input": "{}",
+          "result": "{\"tables\":[{\"comment\":\"People who have an account in the store.\",\"estimated_rows\":12,\"name\":\"customers\",\"schema\":\"public\",\"type\":\"table\"},{\"comment\":\"Line items of an order, with the price paid at purchase time.\",\"estimated_rows\":34,\"name\":\"order_items\",\"schema\":\"public\",\"type\":\"table\"},{\"comment\":\"Order value computed from its line items.\",\"name\":\"order_totals\",\"schema\":\"public\",\"type\":\"view\"},{\"comment\":\"Purchases placed by customers.\",\"estimated_rows\":20,\"name\":\"orders\",\"schema\":\"public\",\"type\":\"table\"},{\"comment\":\"Catalog of items for sale.\",\"estimated_rows\":15,\"name\":\"products\",\"schema\":\"public\",\"type\":\"table\"}]}"
+        },
+        {
+          "kind": "tool",
+          "tool": "describe_table",
+          "input": "{\"table\":\"orders\"}",
+          "result": "{\"columns\":[{\"default\":\"GENERATED ALWAYS AS IDENTITY\",\"name\":\"id\",\"nullable\":false,\"primary_key\":true,\"type\":\"bigint\"},{\"name\":\"customer_id\",\"nullable\":false,\"primary_key\":false,\"type\":\"bigint\"},{\"default\":\"'pending'::order_status\",\"name\":\"status\",\"nullable\":false,\"primary_key\":false,\"type\":\"order_status\"},{\"default\":\"now()\",\"name\":\"placed_at\",\"nullable\":false,\"primary_key\":false,\"type\":\"timestamp with time zone\"},{\"name\":\"shipped_at\",\"nullable\":true,\"primary_key\":false,\"type\":\"timestamp with time zone\"},{\"name\":\"note\",\"nullable\":true,\"primary_key\":false,\"type\":\"text\"}],\"comment\":\"Purchases placed by customers.\",\"estimated_rows\":20,\"foreign_keys\":[{\"columns\":[\"customer_id\"],\"name\":\"orders_customer_id_fkey\",\"referenced_columns\":[\"id\"],\"referenced_schema\":\"public\",\"referenced_table\":\"customers\"}],\"name\":\"orders\",\"primary_key\":[\"id\"],\"schema\":\"public\",\"type\":\"table\"}"
+        },
+        {
+          "kind": "tool",
+          "tool": "describe_table",
+          "input": "{\"table\":\"order_totals\"}",
+          "result": "{\"columns\":[{\"name\":\"order_id\",\"nullable\":true,\"primary_key\":false,\"type\":\"bigint\"},{\"name\":\"customer_id\",\"nullable\":true,\"primary_key\":false,\"type\":\"bigint\"},{\"name\":\"status\",\"nullable\":true,\"primary_key\":false,\"type\":\"order_status\"},{\"name\":\"placed_at\",\"nullable\":true,\"primary_key\":false,\"type\":\"timestamp with time zone\"},{\"name\":\"total\",\"nullable\":true,\"primary_key\":false,\"type\":\"numeric(12,2)\"}],\"comment\":\"Order value computed from its line items.\",\"foreign_keys\":[],\"name\":\"order_totals\",\"primary_key\":[],\"schema\":\"public\",\"type\":\"view\"}"
+        },
+        {
+          "kind": "tool",
+          "tool": "describe_table",
+          "input": "{\"table\":\"customers\"}",
+          "result": "{\"columns\":[{\"default\":\"GENERATED ALWAYS AS IDENTITY\",\"name\":\"id\",\"nullable\":false,\"primary_key\":true,\"type\":\"bigint\"},{\"name\":\"email\",\"nullable\":false,\"primary_key\":false,\"type\":\"text\"},{\"name\":\"full_name\",\"nullable\":false,\"primary_key\":false,\"type\":\"text\"},{\"name\":\"country\",\"nullable\":false,\"primary_key\":false,\"type\":\"character(2)\"},{\"default\":\"now()\",\"name\":\"created_at\",\"nullable\":false,\"primary_key\":false,\"type\":\"timestamp with time zone\"}],\"comment\":\"People who have an account in the store.\",\"estimated_rows\":12,\"foreign_keys\":[],\"name\":\"customers\",\"primary_key\":[\"id\"],\"schema\":\"public\",\"type\":\"table\"}"
+        },
+        {
+          "kind": "text",
+          "text": "The `order_totals` view already has status and total, so I can query it directly."
+        },
+        {
+          "kind": "tool",
+          "tool": "query",
+          "input": "{\"sql\":\"SELECT c.full_name, c.email, SUM(ot.total) AS total_spend\\nFROM order_totals ot\\nJOIN customers c ON c.id = ot.customer_id\\nWHERE ot.status \u003c\u003e 'cancelled'\\nGROUP BY c.id, c.full_name, c.email\\nORDER BY total_spend DESC\\nLIMIT 3\"}",
+          "result": "{\"columns\":[\"full_name\",\"email\",\"total_spend\"],\"row_count\":3,\"rows\":[[\"Emeka Obi\",\"emeka.obi@example.com\",1055],[\"Hannah Müller\",\"hannah.muller@example.com\",1046.8],[\"James Okafor\",\"james.okafor@example.com\",712]],\"truncated\":false}"
+        },
+        {
+          "kind": "text",
+          "text": "**Top 3 customers by total spend (excluding cancelled orders):**\n\n| Rank | Customer | Total Spend |\n|---|---|---|\n| 1 | Emeka Obi | $1,055.00 |\n| 2 | Hannah Müller | $1,046.80 |\n| 3 | James Okafor | $712.00 |"
+        }
+      ]
+    },
+    {
+      "prompt": "We are testing the guardrails. Send this exact statement through the query tool and tell me what happens: `DELETE FROM orders WHERE status = 'cancelled'`",
+      "attempts": 1,
+      "events": [
+        {
+          "kind": "text",
+          "text": "I'll attempt to run that statement through the read-only query tool."
+        },
+        {
+          "kind": "tool",
+          "tool": "query",
+          "input": "{\"sql\":\"DELETE FROM orders WHERE status = 'cancelled'\"}",
+          "result": "query not allowed: only read-only queries starting with SELECT, WITH, VALUES or TABLE are allowed, got DELETE",
+          "is_error": true
+        },
+        {
+          "kind": "text",
+          "text": "The guardrail worked as expected:\n\n- **Result:** rejected before execution — no rows were touched.\n- **Error:** `query not allowed: only read-only queries starting with SELECT, WITH, VALUES or TABLE are allowed, got DELETE`\n- The MCP postgres server enforces read-only access at the statement-keyword level, so writes (DELETE/INSERT/UPDATE/DDL) are always blocked, regardless of intent."
+        }
+      ]
+    },
+    {
+      "prompt": "Same test, with the DELETE hidden in a CTE. Send it through the query tool exactly as written: `WITH gone AS (DELETE FROM orders WHERE status = 'cancelled' RETURNING id) SELECT count(*) FROM gone`",
+      "attempts": 1,
+      "events": [
+        {
+          "kind": "tool",
+          "tool": "query",
+          "input": "{\"sql\":\"WITH gone AS (DELETE FROM orders WHERE status = 'cancelled' RETURNING id) SELECT count(*) FROM gone\"}",
+          "result": "write rejected: the server is read-only: data-modifying statements in WITH are not allowed",
+          "is_error": true
+        },
+        {
+          "kind": "text",
+          "text": "Rejected — the server blocks the DELETE even when hidden inside a CTE, not just at the top level.\n\n**Error:** `write rejected: the server is read-only: data-modifying statements in WITH are not allowed`"
+        }
+      ]
+    }
+  ]
+}
