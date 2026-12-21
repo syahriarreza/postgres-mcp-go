@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 
 # Build stage: a static binary, no cgo.
-FROM golang:1.27.4-alpine3.24 AS build
+FROM golang:1.27.5-alpine3.24 AS build
 WORKDIR /src
 # Use the Go in this image; do not download the toolchain named in go.mod.
 ENV GOTOOLCHAIN=local CGO_ENABLED=0
